@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
-import { collection, onSnapshot, doc, setDoc, deleteDoc, arrayUnion, arrayRemove, getDoc, writeBatch } from 'firebase/firestore';
+import { collection, onSnapshot, doc, setDoc, deleteDoc, arrayUnion, arrayRemove, getDoc, writeBatch, query, where } from 'firebase/firestore';
 import { db, buildFirestoreErrorInfo, OperationType } from './firebase';
 import { Lead, LeadVerificationStatus, User, Notification, MessageTemplate, Task, ScheduledMessage, AutomationRule, BackupRecord } from './types';
-import { normalizeTaskRecord } from './utils';
+import { normalizeTaskRecord, resolveCanonicalUserId } from './utils';
 
 function sanitizeFirestoreDocId(rawId: unknown, fallbackPrefix: string): string {
   const base = String(rawId ?? '')
@@ -44,7 +44,14 @@ function safeCacheLeads(activeOnly: Lead[]): void {
   }
 }
 
-export function useFirebaseData() {
+export interface FirebaseDataScopeOptions {
+  isLoggedIn?: boolean;
+  isAdmin?: boolean;
+  advisorId?: string | null;
+}
+
+export function useFirebaseData(scopeOptions: FirebaseDataScopeOptions = {}) {
+  const { isLoggedIn = true, isAdmin = true, advisorId = null } = scopeOptions;
   const [deletedLeadIds, setDeletedLeadIds] = useState<string[]>(() => {
     try {
       const cached = localStorage.getItem('nexus_deleted_lead_ids');
@@ -124,19 +131,75 @@ export function useFirebaseData() {
 
   const [loading, setLoading] = useState(true);
 
+  // 1. Always subscribe to 'users' (tiny collection) so authentication works immediately without reading all leads before login
   useEffect(() => {
-    let unsubscribeUsers: () => void;
-    let unsubscribeLeads: () => void;
-    let unsubscribeTasks: () => void;
-    let unsubscribeNotifications: () => void;
-    let unsubscribeTemplates: () => void;
-    let unsubscribeScheduled: () => void;
-    let unsubscribeAutomations: () => void;
-    let unsubscribeDeleted: () => void;
-    let unsubscribeBackups: () => void;
+    let unsubscribeUsers: (() => void) | undefined;
+    try {
+      unsubscribeUsers = onSnapshot(
+        collection(db, 'users'),
+        (snapshot) => {
+          const list = snapshot.docs.map(d => ({ id: d.id, ...d.data() } as User));
+          setUsers(list);
+          try { localStorage.setItem('nexus_cached_users', JSON.stringify(list)); } catch {}
+          if (!isLoggedIn) {
+            setLoading(false);
+          }
+        },
+        (error) => {
+          console.warn("Firestore 'users' subscription error:", error);
+          if (!isLoggedIn) {
+            setLoading(false);
+          }
+        }
+      );
+    } catch (e) {
+      console.error("Firebase users connection error", e);
+      if (!isLoggedIn) setLoading(false);
+    }
+    return () => {
+      if (unsubscribeUsers) unsubscribeUsers();
+    };
+  }, [isLoggedIn]);
+
+  // Compute canonical + alias IDs for scoped advisor queries so legacy IDs are never missed
+  const advisorScopeKey = useMemo(() => {
+    if (!isLoggedIn || isAdmin || !advisorId) return '';
+    const canon = resolveCanonicalUserId(advisorId, users) || String(advisorId).trim();
+    const idSet = new Set<string>([String(advisorId).trim(), canon]);
+    for (const u of users) {
+      if (!u?.id) continue;
+      const uCanon = resolveCanonicalUserId(u.id, users);
+      if (uCanon === canon) {
+        idSet.add(String(u.id).trim());
+      }
+    }
+    return Array.from(idSet).filter(Boolean).slice(0, 25).sort().join('|');
+  }, [isLoggedIn, isAdmin, advisorId, users]);
+
+  // 2. Attach operational listeners ONLY after login, scoped by role (Sales Advisors only read their own leads/tasks; Admins read global data + backups)
+  useEffect(() => {
+    if (!isLoggedIn) {
+      setAllLeads([]);
+      setTasks([]);
+      setBackups([]);
+      setLoading(false);
+      return;
+    }
+
+    let unsubscribeLeads: (() => void) | undefined;
+    let unsubscribeTasks: (() => void) | undefined;
+    let unsubscribeNotifications: (() => void) | undefined;
+    let unsubscribeTemplates: (() => void) | undefined;
+    let unsubscribeScheduled: (() => void) | undefined;
+    let unsubscribeAutomations: (() => void) | undefined;
+    let unsubscribeDeleted: (() => void) | undefined;
+    let unsubscribeBackups: (() => void) | undefined;
+
+    const advisorIds = advisorScopeKey ? advisorScopeKey.split('|').filter(Boolean) : [];
+    const useScopedAdvisorQuery = !isAdmin && advisorIds.length > 0;
 
     try {
-      // 1. Listen to soft-deleted records to ensure consistent logical deletion across all devices & sessions
+      // Listen to soft-deleted records to ensure consistent logical deletion across all devices & sessions
       unsubscribeDeleted = onSnapshot(
         doc(db, 'system', 'deleted_records'),
         (snapshot) => {
@@ -150,7 +213,6 @@ export function useFirebaseData() {
               setDeletedLeadIds(combined);
               try { localStorage.setItem('nexus_deleted_lead_ids', JSON.stringify(combined)); } catch {}
 
-              // Mark any matching leads in memory as soft-deleted (borrado lógico) without destroying their data
               setAllLeads(prev =>
                 prev.map(l =>
                   deletedIdsRef.current.has(String(l.id))
@@ -166,20 +228,12 @@ export function useFirebaseData() {
         }
       );
 
-      unsubscribeUsers = onSnapshot(
-        collection(db, 'users'),
-        (snapshot) => {
-          const list = snapshot.docs.map(d => ({ id: d.id, ...d.data() } as User));
-          setUsers(list);
-          try { localStorage.setItem('nexus_cached_users', JSON.stringify(list)); } catch {}
-        },
-        (error) => {
-          console.warn("Firestore 'users' subscription error:", error);
-        }
-      );
+      const leadsSource = useScopedAdvisorQuery
+        ? query(collection(db, 'leads'), where('assignedTo', 'in', advisorIds))
+        : collection(db, 'leads');
 
       unsubscribeLeads = onSnapshot(
-        collection(db, 'leads'),
+        leadsSource,
         (snapshot) => {
           try {
             const cachedDel = localStorage.getItem('nexus_deleted_lead_ids');
@@ -189,12 +243,16 @@ export function useFirebaseData() {
             }
           } catch {}
 
+          const needsDeletedSync: { id: string; deletedAt: string }[] = [];
           const allDocs = snapshot.docs.map(d => {
             const data = d.data() as Lead;
             const id = String(d.id);
-            const isSoftDeleted = Boolean(data.deleted) || deletedIdsRef.current.has(id);
-            if (data.deleted) {
+            const rawDeleted = Boolean(data.deleted);
+            const isSoftDeleted = rawDeleted || deletedIdsRef.current.has(id);
+            if (rawDeleted) {
               deletedIdsRef.current.add(id);
+            } else if (isSoftDeleted) {
+              needsDeletedSync.push({ id, deletedAt: data.deletedAt || new Date().toISOString() });
             }
             return {
               ...data,
@@ -203,14 +261,12 @@ export function useFirebaseData() {
             } as Lead;
           });
 
-          // Ensure any lead marked in deleted_records also has deleted: true persisted in Firestore (Borrado Lógico)
-          for (const d of allDocs) {
-            if (deletedIdsRef.current.has(String(d.id)) && !(snapshot.docs.find(docSnap => docSnap.id === d.id)?.data()?.deleted)) {
-              setDoc(doc(db, 'leads', String(d.id)), {
-                deleted: true,
-                deletedAt: d.deletedAt || new Date().toISOString()
-              }, { merge: true }).catch(() => {});
-            }
+          // O(N) repair for any lead marked in deleted_records that lacks deleted: true in Firestore
+          for (const item of needsDeletedSync) {
+            setDoc(doc(db, 'leads', item.id), {
+              deleted: true,
+              deletedAt: item.deletedAt
+            }, { merge: true }).catch(() => {});
           }
 
           setAllLeads(allDocs);
@@ -224,8 +280,12 @@ export function useFirebaseData() {
         }
       );
 
+      const tasksSource = useScopedAdvisorQuery
+        ? query(collection(db, 'tasks'), where('assignedTo', 'in', advisorIds))
+        : collection(db, 'tasks');
+
       unsubscribeTasks = onSnapshot(
-        collection(db, 'tasks'),
+        tasksSource,
         (snapshot) => {
           const list = snapshot.docs.map(d => {
             const rawData = d.data() || {};
@@ -305,18 +365,23 @@ export function useFirebaseData() {
         }
       );
 
-      unsubscribeBackups = onSnapshot(
-        collection(db, 'backups'),
-        (snapshot) => {
-          const list = snapshot.docs
-            .map(d => ({ id: d.id, ...d.data() } as BackupRecord))
-            .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-          setBackups(list);
-        },
-        (error) => {
-          console.warn("Firestore 'backups' subscription error:", error);
-        }
-      );
+      // Only Administrators access historical backups; skip this heavy subscription for sales advisors
+      if (isAdmin) {
+        unsubscribeBackups = onSnapshot(
+          collection(db, 'backups'),
+          (snapshot) => {
+            const list = snapshot.docs
+              .map(d => ({ id: d.id, ...d.data() } as BackupRecord))
+              .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+            setBackups(list);
+          },
+          (error) => {
+            console.warn("Firestore 'backups' subscription error:", error);
+          }
+        );
+      } else {
+        setBackups([]);
+      }
     } catch (e) {
       console.error("Firebase connection error", e);
       setLoading(false);
@@ -324,7 +389,6 @@ export function useFirebaseData() {
 
     return () => {
       if (unsubscribeDeleted) unsubscribeDeleted();
-      if (unsubscribeUsers) unsubscribeUsers();
       if (unsubscribeLeads) unsubscribeLeads();
       if (unsubscribeTasks) unsubscribeTasks();
       if (unsubscribeNotifications) unsubscribeNotifications();
@@ -333,7 +397,7 @@ export function useFirebaseData() {
       if (unsubscribeAutomations) unsubscribeAutomations();
       if (unsubscribeBackups) unsubscribeBackups();
     };
-  }, []);
+  }, [isLoggedIn, isAdmin, advisorScopeKey]);
 
   const sanitize = (obj: any) => {
     return JSON.parse(JSON.stringify(obj));
@@ -470,9 +534,9 @@ export function useFirebaseData() {
   };
 
   // Automatic Daily Cloud Backup (Respaldo Diario Automático + Actualización Inteligente del Día)
-  // Covers ALL users (existing and newly added) and refreshes today's snapshot if records changed significantly.
+  // Strictly runs ONLY for logged-in Admin sessions (which have the full database loaded) so scoped advisor views can never overwrite full daily backups.
   useEffect(() => {
-    if (loading || allLeads.length === 0) return;
+    if (!isLoggedIn || !isAdmin || loading || allLeads.length === 0) return;
 
     const runDailyBackupCheck = async () => {
       if (dailyBackupCheckInFlightRef.current) return;
@@ -503,12 +567,13 @@ export function useFirebaseData() {
           const existingTasksCount = Number(existing.tasksCount) || 0;
           const lastUpdatedMs = new Date(existing.updatedAt || existing.createdAt || 0).getTime() || 0;
           const isStaleEnough = nowMs - lastUpdatedMs >= 30 * 60 * 1000;
+          const isSafeCount = existingLeadsCount === 0 || allLeads.length >= Math.floor(existingLeadsCount * 0.9);
           const hasMeaningfulGrowth =
             allLeads.length !== existingLeadsCount ||
             users.length !== existingUsersCount ||
             tasks.length !== existingTasksCount;
 
-          if (isStaleEnough && hasMeaningfulGrowth) {
+          if (isStaleEnough && isSafeCount && hasMeaningfulGrowth) {
             await persistBackupDocument(
               `daily-${todayStr}`,
               todayStr,
@@ -530,7 +595,7 @@ export function useFirebaseData() {
     };
 
     runDailyBackupCheck();
-  }, [loading, allLeads.length, users.length, tasks.length]);
+  }, [isLoggedIn, isAdmin, loading, allLeads.length, users.length, tasks.length]);
 
   const createBackup = async (createdBy: string = 'Administrador', type: 'auto_daily' | 'manual' = 'manual') => {
     const now = new Date();

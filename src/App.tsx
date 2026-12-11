@@ -81,6 +81,45 @@ import {
 } from './utils';
 
 export default function App() {
+  const [currentUser, setCurrentUser] = useState<User | null>(() => {
+    try {
+      if (localStorage.getItem('nexus_strict_auth_v1') !== 'true') {
+        localStorage.removeItem('nexus_current_user');
+        localStorage.setItem('nexus_is_logged_in', 'false');
+        return null;
+      }
+      const isLogged = localStorage.getItem('nexus_is_logged_in') === 'true';
+      if (!isLogged) return null;
+      const saved = localStorage.getItem('nexus_current_user');
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [isLoggedIn, setIsLoggedIn] = useState<boolean>(() => {
+    try {
+      return (
+        localStorage.getItem('nexus_strict_auth_v1') === 'true' &&
+        localStorage.getItem('nexus_is_logged_in') === 'true' &&
+        Boolean(localStorage.getItem('nexus_current_user'))
+      );
+    } catch {
+      return false;
+    }
+  });
+
+  const isCurrentUserAdmin = Boolean(
+    currentUser &&
+      (currentUser.role === 'admin' ||
+        ['u0', 'u1', 'u5', 'u-1793901035519'].includes(currentUser.id) ||
+        [
+          'jasmelacosta@gmail.com',
+          'lidermarketingonline@espaciosimportados.com.co',
+          'lidermarketingunitec@gmail.com',
+          'juandavid@espaciosimportados.com.co'
+        ].includes((currentUser.email || '').toLowerCase()))
+  );
+
   const { 
     users, 
     leads, 
@@ -117,33 +156,10 @@ export default function App() {
     saveAutomationRule,
     deleteAutomationRule,
     loading 
-  } = useFirebaseData();
-  
-  const [currentUser, setCurrentUser] = useState<User | null>(() => {
-    try {
-      if (localStorage.getItem('nexus_strict_auth_v1') !== 'true') {
-        localStorage.removeItem('nexus_current_user');
-        localStorage.setItem('nexus_is_logged_in', 'false');
-        return null;
-      }
-      const isLogged = localStorage.getItem('nexus_is_logged_in') === 'true';
-      if (!isLogged) return null;
-      const saved = localStorage.getItem('nexus_current_user');
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
-  const [isLoggedIn, setIsLoggedIn] = useState<boolean>(() => {
-    try {
-      return (
-        localStorage.getItem('nexus_strict_auth_v1') === 'true' &&
-        localStorage.getItem('nexus_is_logged_in') === 'true' &&
-        Boolean(localStorage.getItem('nexus_current_user'))
-      );
-    } catch {
-      return false;
-    }
+  } = useFirebaseData({
+    isLoggedIn,
+    isAdmin: isCurrentUserAdmin,
+    advisorId: currentUser?.id || null
   });
   const [currentView, setCurrentView] = useState<ViewType>('dashboard');
   
@@ -942,18 +958,6 @@ export default function App() {
       }
       return t;
     });
-
-  const isCurrentUserAdmin = Boolean(
-    currentUser &&
-      (currentUser.role === 'admin' ||
-        ['u0', 'u1', 'u5', 'u-1793901035519'].includes(currentUser.id) ||
-        [
-          'jasmelacosta@gmail.com',
-          'lidermarketingonline@espaciosimportados.com.co',
-          'lidermarketingunitec@gmail.com',
-          'juandavid@espaciosimportados.com.co'
-        ].includes((currentUser.email || '').toLowerCase()))
-  );
 
   const visibleLeads = isCurrentUserAdmin
     ? normalizedLeads

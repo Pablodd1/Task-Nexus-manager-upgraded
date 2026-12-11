@@ -1,0 +1,127 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "User profile and access credentials",
+      "type": "object",
+      "properties": {
+        "username": { "type": "string" },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "password": { "type": "string" },
+        "role": { "type": "string", "enum": ["admin", "sales"] },
+        "country": { "type": "string" },
+        "avatarUrl": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["name", "email", "role", "country"]
+    },
+    "Lead": {
+      "title": "Lead",
+      "description": "Sales lead",
+      "type": "object",
+      "properties": {
+        "nombre": { "type": "string" },
+        "apellido": { "type": "string" },
+        "empresa": { "type": "string" },
+        "pais": { "type": "string" },
+        "ciudad": { "type": "string" },
+        "estado": { "type": "string", "enum": ["no_contactado", "contactado", "cotizacion", "cerrado", "perdido"] },
+        "valorEstimado": { "type": "number" },
+        "notas": { "type": "array" },
+        "historial": { "type": "array" },
+        "fotoUrl": { "type": "string" },
+        "detalles": { "type": "string" },
+        "email": { "type": "string" },
+        "telefono": { "type": "string" },
+        "assignedTo": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "categoriaOrigen": { "type": "string" },
+        "esClienteLinkedin": { "type": "boolean" },
+        "linkedinUrl": { "type": "string" },
+        "priority": { "type": "string", "enum": ["low", "medium", "high"] },
+        "nextFollowUp": { "type": "string" },
+        "lastContacted": { "type": "string" }
+      },
+      "required": ["nombre", "apellido", "empresa", "pais", "estado", "valorEstimado", "notas", "historial", "detalles", "email", "telefono", "priority"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Alerts for users",
+      "type": "object",
+      "properties": {
+        "leadId": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "timestamp": { "type": "string" },
+        "read": { "type": "boolean" },
+        "userId": { "type": "string" }
+      },
+      "required": ["leadId", "title", "message", "timestamp", "read", "userId"]
+    },
+    "Task": {
+      "title": "Task",
+      "description": "Follow-up task for seller",
+      "type": "object",
+      "properties": {
+        "leadId": { "type": "string" },
+        "leadNombre": { "type": "string" },
+        "leadEmpresa": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "dueDate": { "type": "string" },
+        "dueTime": { "type": "string" },
+        "completed": { "type": "boolean" },
+        "priority": { "type": "string", "enum": ["low", "medium", "high"] },
+        "assignedTo": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["title", "dueDate", "completed", "priority", "assignedTo", "createdAt"]
+    },
+    "BackupRecord": {
+      "title": "BackupRecord",
+      "description": "Automatic daily or manual full CRM snapshot for all users and leads",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "date": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "type": { "type": "string", "enum": ["auto_daily", "manual"] },
+        "leadsCount": { "type": "number" },
+        "usersCount": { "type": "number" },
+        "tasksCount": { "type": "number" },
+        "isChunked": { "type": "boolean" },
+        "chunksCount": { "type": "number" },
+        "tasksChunked": { "type": "boolean" },
+        "tasksChunksCount": { "type": "number" }
+      },
+      "required": ["id", "date", "createdAt", "createdBy", "type", "leadsCount", "usersCount", "tasksCount"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "User documents"
+    },
+    "/leads/{leadId}": {
+      "schema": { "$ref": "#/entities/Lead" },
+      "description": "Lead documents"
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Notification documents"
+    },
+    "/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/Task" },
+      "description": "Seller task documents"
+    },
+    "/backups/{backupId}": {
+      "schema": { "$ref": "#/entities/BackupRecord" },
+      "description": "Immutable historical daily and manual backup snapshots"
+    }
+  }
+}

@@ -16,10 +16,71 @@ export function formatCurrency(amount: number): string {
   }).format(safeAmount);
 }
 
-export function formatDate(isoString: string): string {
-  if (!isoString || typeof isoString !== 'string') return 'Sin fecha';
-  const date = new Date(isoString);
-  if (isNaN(date.getTime())) return isoString;
+export function normalizeFirestoreTimestampToIso(value: unknown): string {
+  if (!value) return '';
+  if (typeof value === 'string') return value.trim();
+  if (value instanceof Date) {
+    return isNaN(value.getTime()) ? '' : value.toISOString();
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    const ms = value < 1e12 ? value * 1000 : value;
+    const d = new Date(ms);
+    return isNaN(d.getTime()) ? '' : d.toISOString();
+  }
+  if (typeof value === 'object') {
+    const obj = value as { toDate?: () => Date; seconds?: number; _seconds?: number; nanoseconds?: number; _nanoseconds?: number };
+    if (typeof obj.toDate === 'function') {
+      try {
+        const d = obj.toDate();
+        return d instanceof Date && !isNaN(d.getTime()) ? d.toISOString() : '';
+      } catch {
+        return '';
+      }
+    }
+    const secs = typeof obj.seconds === 'number' ? obj.seconds : typeof obj._seconds === 'number' ? obj._seconds : null;
+    if (secs !== null && Number.isFinite(secs)) {
+      const nanos = typeof obj.nanoseconds === 'number' ? obj.nanoseconds : typeof obj._nanoseconds === 'number' ? obj._nanoseconds : 0;
+      const d = new Date(secs * 1000 + Math.floor(nanos / 1e6));
+      return isNaN(d.getTime()) ? '' : d.toISOString();
+    }
+  }
+  return '';
+}
+
+export function normalizeLeadTimestamps(lead: Lead): Lead {
+  const normNotas = Array.isArray(lead.notas)
+    ? lead.notas.map(n => {
+        if (!n) return n;
+        const ts = normalizeFirestoreTimestampToIso((n as unknown as { timestamp?: unknown }).timestamp);
+        return ts && ts !== n.timestamp ? { ...n, timestamp: ts } : n;
+      })
+    : [];
+  const normHistorial = Array.isArray(lead.historial)
+    ? lead.historial.map(h => {
+        if (!h) return h;
+        const ts = normalizeFirestoreTimestampToIso((h as unknown as { timestamp?: unknown }).timestamp);
+        return ts && ts !== h.timestamp ? { ...h, timestamp: ts } : h;
+      })
+    : [];
+  const normLastContacted = normalizeFirestoreTimestampToIso((lead as unknown as { lastContacted?: unknown }).lastContacted);
+  const normDeletedAt = normalizeFirestoreTimestampToIso((lead as unknown as { deletedAt?: unknown }).deletedAt);
+  const normNextFollowUp = normalizeFirestoreTimestampToIso((lead as unknown as { nextFollowUp?: unknown }).nextFollowUp);
+
+  return {
+    ...lead,
+    notas: normNotas,
+    historial: normHistorial,
+    ...(normLastContacted ? { lastContacted: normLastContacted } : {}),
+    ...(normDeletedAt ? { deletedAt: normDeletedAt } : {}),
+    ...(normNextFollowUp ? { nextFollowUp: normNextFollowUp } : {}),
+  };
+}
+
+export function formatDate(isoString: unknown): string {
+  const normalized = normalizeFirestoreTimestampToIso(isoString);
+  if (!normalized) return 'Sin fecha';
+  const date = new Date(normalized);
+  if (isNaN(date.getTime())) return normalized;
   return new Intl.DateTimeFormat('es-ES', {
     day: '2-digit',
     month: 'short',
@@ -29,9 +90,10 @@ export function formatDate(isoString: string): string {
   }).format(date);
 }
 
-export function formatShortDate(isoString?: string): string {
-  if (!isoString || typeof isoString !== 'string') return '';
-  const date = new Date(isoString.length === 10 ? `${isoString}T12:00:00` : isoString);
+export function formatShortDate(isoString?: unknown): string {
+  const normalized = normalizeFirestoreTimestampToIso(isoString);
+  if (!normalized) return '';
+  const date = new Date(normalized.length === 10 ? `${normalized}T12:00:00` : normalized);
   if (isNaN(date.getTime())) return '';
   return new Intl.DateTimeFormat('es-ES', {
     day: '2-digit',
@@ -55,8 +117,11 @@ export const COMMON_COUNTRIES = [
   'República Dominicana'
 ];
 
+export const CHATBOT_IAGO_ORIGIN = 'Chatbot IAgo UNITEC';
+
 export const LEAD_ORIGIN_CATEGORIES = [
   'Base Clientes UNITEC Colombia',
+  CHATBOT_IAGO_ORIGIN,
   'Cliente LinkedIn',
   'Contacto Directo / Visita',
   'Feria / Evento',
@@ -153,9 +218,19 @@ export function isLinkedInLead(lead: Lead | null | undefined): boolean {
   return false;
 }
 
+export function isChatbotIagoLead(lead: Lead | null | undefined): boolean {
+  if (!lead) return false;
+  const cat = typeof lead.categoriaOrigen === 'string' ? lead.categoriaOrigen.toLowerCase() : '';
+  if (cat.includes('chatbot') || cat.includes('iago')) return true;
+  const createdBy = typeof lead.createdBy === 'string' ? lead.createdBy.toLowerCase() : '';
+  const createdByName = typeof lead.createdByName === 'string' ? lead.createdByName.toLowerCase() : '';
+  return createdBy.includes('chatbot') || createdByName.includes('iago');
+}
+
 export function getLeadOriginCategory(lead: Lead | null | undefined): string {
   if (!lead) return 'Contacto Directo / Visita';
   if (isLinkedInLead(lead)) return 'Cliente LinkedIn';
+  if (isChatbotIagoLead(lead)) return CHATBOT_IAGO_ORIGIN;
   const cat = typeof lead.categoriaOrigen === 'string' ? lead.categoriaOrigen.trim() : '';
   if (cat) return cat;
   return 'Contacto Directo / Visita';
@@ -169,8 +244,7 @@ export interface LeadDateParts {
 }
 
 function parseIsoToParts(raw?: unknown): LeadDateParts | null {
-  if (!raw || typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
+  const trimmed = normalizeFirestoreTimestampToIso(raw);
   if (!trimmed) return null;
 
   // Direct YYYY-MM-DD prefix check for timezone-consistent date extraction
@@ -524,10 +598,7 @@ export function normalizeTaskRecord(raw: unknown): Task {
       ? r.priority
       : 'medium';
   const completed = Boolean(r.completed);
-  const completedAt =
-    typeof r.completedAt === 'string' && r.completedAt.trim()
-      ? r.completedAt.trim()
-      : undefined;
+  const completedAt = normalizeFirestoreTimestampToIso(r.completedAt) || undefined;
   const assignedTo =
     r.assignedTo !== undefined && r.assignedTo !== null ? String(r.assignedTo).trim() : '';
   const assignedToName =
@@ -535,9 +606,8 @@ export function normalizeTaskRecord(raw: unknown): Task {
       ? r.assignedToName.trim()
       : undefined;
   const createdAt =
-    typeof r.createdAt === 'string' && r.createdAt.trim()
-      ? r.createdAt.trim()
-      : `${dueDate}T10:00:00.000Z`;
+    normalizeFirestoreTimestampToIso(r.createdAt) ||
+    `${dueDate}T10:00:00.000Z`;
   const overdueNotifiedAt =
     typeof r.overdueNotifiedAt === 'string' && r.overdueNotifiedAt.trim()
       ? r.overdueNotifiedAt.trim()

@@ -5,6 +5,8 @@ import {
   formatShortDate,
   cn,
   isLinkedInLead,
+  isChatbotIagoLead,
+  CHATBOT_IAGO_ORIGIN,
   getLeadOriginCategory,
   COMMON_COUNTRIES,
   LEAD_ORIGIN_CATEGORIES,
@@ -47,7 +49,8 @@ import {
   LayoutGrid,
   Table2,
   ArrowUpDown,
-  Scale
+  Scale,
+  Bot
 } from 'lucide-react';
 
 interface PipelineProps {
@@ -237,6 +240,10 @@ export function Pipeline({
 
   const linkedInLeadsCount = linkedInScopedLeads.length;
 
+  const chatbotLeadsCount = useMemo(() => {
+    return roleScopedLeads.filter(l => isChatbotIagoLead(l)).length;
+  }, [roleScopedLeads]);
+
   const linkedInCountryBreakdown = useMemo(() => {
     const counts: Record<string, { count: number; value: number }> = {
       'Colombia': { count: 0, value: 0 },
@@ -265,6 +272,7 @@ export function Pipeline({
     const base = roleScopedLeads.filter(l => {
       if (originFilter === 'all') return true;
       if (originFilter === 'Cliente LinkedIn') return isLinkedInLead(l);
+      if (originFilter === CHATBOT_IAGO_ORIGIN) return isChatbotIagoLead(l);
       return getLeadOriginCategory(l).toLowerCase() === originFilter.toLowerCase();
     });
     const counts: Record<string, number> = {};
@@ -373,6 +381,8 @@ export function Pipeline({
         originFilter === 'all' ||
         (originFilter === 'Cliente LinkedIn'
           ? isLinkedInLead(l)
+          : originFilter === CHATBOT_IAGO_ORIGIN
+          ? isChatbotIagoLead(l)
           : getLeadOriginCategory(l).toLowerCase() === originFilter.toLowerCase());
       const matchesPriority = priorityFilter === 'all' || l.priority === priorityFilter;
       const leadCountry = normalizeLeadCountry(l.pais);
@@ -736,6 +746,22 @@ export function Pipeline({
             >
               <Linkedin size={14} />
               <span>Cliente LinkedIn ({linkedInLeadsCount})</span>
+            </button>
+
+            {/* Quick Toggle: Chatbot IAgo UNITEC */}
+            <button
+              type="button"
+              onClick={() => setOriginFilter(originFilter === CHATBOT_IAGO_ORIGIN ? 'all' : CHATBOT_IAGO_ORIGIN)}
+              className={cn(
+                "px-3 py-2 rounded-lg font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer border shadow-2xs whitespace-nowrap shrink-0",
+                originFilter === CHATBOT_IAGO_ORIGIN
+                  ? "bg-violet-600 text-white border-violet-600"
+                  : "bg-violet-50 hover:bg-violet-100 text-violet-700 border-violet-200"
+              )}
+              title="Filtrar prospectos registrados automáticamente por el Chatbot IAgo UNITEC"
+            >
+              <Bot size={14} />
+              <span>Chatbot IAgo ({chatbotLeadsCount})</span>
             </button>
 
             {/* Elaborated Export CSV Button */}
@@ -1705,6 +1731,12 @@ export function Pipeline({
                             <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-[#0A66C2]/10 text-[#0A66C2] border border-[#0A66C2]/25 px-2 py-0.5 rounded-full">
                               <Linkedin size={10} />
                               Cliente LinkedIn
+                            </span>
+                          )}
+                          {isChatbotIagoLead(lead) && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-violet-50 text-violet-700 border border-violet-200 px-2 py-0.5 rounded-full">
+                              <Bot size={10} />
+                              Chatbot IAgo
                             </span>
                           )}
                           {lead.estadoClienteLabel && (

@@ -9,7 +9,7 @@ import {
   Users, DollarSign, Target, Activity, Trophy, Download, Clock, TrendingUp,
   Globe, Tag, Search, Filter, X, Linkedin, UserCheck, Shield, CheckCircle2,
   ListTodo, ExternalLink, MapPin, Building, FileText, Circle, Calendar, Plus, RotateCcw, FileSpreadsheet,
-  Scale, AlertTriangle
+  Scale, AlertTriangle, Bot
 } from 'lucide-react';
 import { Lead, User, Task, ViewType } from '../types';
 import {
@@ -17,6 +17,8 @@ import {
   formatShortDate,
   cn,
   isLinkedInLead,
+  isChatbotIagoLead,
+  CHATBOT_IAGO_ORIGIN,
   getLeadOriginCategory,
   LEAD_ORIGIN_CATEGORIES,
   MONTH_OPTIONS,
@@ -257,9 +259,13 @@ export function Dashboard({ leads, users, tasks = [], currentUser, onOpenLead, o
     };
   }, [leads, tasks, isAdmin, currentUser]);
 
-  // LinkedIn count in current advisor scope
+  // LinkedIn and Chatbot IAgo counts in current advisor scope
   const linkedInCountInScope = useMemo(() => {
     return advisorScopedLeads.filter(l => isLinkedInLead(l)).length;
+  }, [advisorScopedLeads]);
+
+  const chatbotCountInScope = useMemo(() => {
+    return advisorScopedLeads.filter(l => isChatbotIagoLead(l)).length;
   }, [advisorScopedLeads]);
 
   // Extract unique countries from active leads in scope
@@ -276,6 +282,7 @@ export function Dashboard({ leads, users, tasks = [], currentUser, onOpenLead, o
     const base = advisorScopedLeads.filter(l => {
       if (selectedOrigin === 'all') return true;
       if (selectedOrigin === 'Cliente LinkedIn') return isLinkedInLead(l);
+      if (selectedOrigin === CHATBOT_IAGO_ORIGIN) return isChatbotIagoLead(l);
       return getLeadOriginCategory(l).toLowerCase() === selectedOrigin.toLowerCase();
     });
     const counts: Record<string, number> = {};
@@ -360,6 +367,8 @@ export function Dashboard({ leads, users, tasks = [], currentUser, onOpenLead, o
         selectedOrigin === 'all' ||
         (selectedOrigin === 'Cliente LinkedIn'
           ? isLinkedInLead(l)
+          : selectedOrigin === CHATBOT_IAGO_ORIGIN
+          ? isChatbotIagoLead(l)
           : getLeadOriginCategory(l).toLowerCase() === selectedOrigin.toLowerCase());
       const leadCountry = normalizeLeadCountry(l.pais);
       const matchesCountry =
@@ -1443,6 +1452,22 @@ export function Dashboard({ leads, users, tasks = [], currentUser, onOpenLead, o
               Cliente LinkedIn ({linkedInCountInScope})
             </button>
 
+            {/* Quick Filter Button: Chatbot IAgo UNITEC */}
+            <button
+              type="button"
+              onClick={() => setSelectedOrigin(selectedOrigin === CHATBOT_IAGO_ORIGIN ? 'all' : CHATBOT_IAGO_ORIGIN)}
+              className={cn(
+                "inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs transition-all cursor-pointer border shadow-2xs",
+                selectedOrigin === CHATBOT_IAGO_ORIGIN
+                  ? "bg-violet-600 text-white border-violet-600"
+                  : "bg-violet-50 hover:bg-violet-100 text-violet-700 border-violet-200"
+              )}
+              title="Filtrar leads provenientes del Chatbot IAgo UNITEC"
+            >
+              <Bot size={15} />
+              Chatbot IAgo ({chatbotCountInScope})
+            </button>
+
             <button
               onClick={handleExportCSV}
               className="inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-xl font-semibold text-xs transition-all shadow-sm cursor-pointer shrink-0 tabular-nums"
@@ -1778,6 +1803,10 @@ export function Dashboard({ leads, users, tasks = [], currentUser, onOpenLead, o
                       {isLi ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#0A66C2]/10 text-[#0A66C2] border border-[#0A66C2]/25">
                           <Linkedin size={10} /> Cliente LinkedIn
+                        </span>
+                      ) : isChatbotIagoLead(l) ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-violet-50 text-violet-700 border border-violet-200">
+                          <Bot size={10} /> Chatbot IAgo
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-100 text-slate-600">

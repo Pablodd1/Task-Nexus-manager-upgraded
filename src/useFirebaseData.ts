@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import { collection, onSnapshot, doc, setDoc, deleteDoc, arrayUnion, arrayRemove, getDoc, writeBatch, query, where } from 'firebase/firestore';
 import { db, buildFirestoreErrorInfo, OperationType } from './firebase';
 import { Lead, LeadVerificationStatus, User, Notification, MessageTemplate, Task, ScheduledMessage, AutomationRule, BackupRecord } from './types';
-import { normalizeTaskRecord, resolveCanonicalUserId } from './utils';
+import { normalizeLeadTimestamps, normalizeTaskRecord, resolveCanonicalUserId } from './utils';
 
 function sanitizeFirestoreDocId(rawId: unknown, fallbackPrefix: string): string {
   const base = String(rawId ?? '')
@@ -245,17 +245,17 @@ export function useFirebaseData(scopeOptions: FirebaseDataScopeOptions = {}) {
 
           const needsDeletedSync: { id: string; deletedAt: string }[] = [];
           const allDocs = snapshot.docs.map(d => {
-            const data = d.data() as Lead;
+            const rawLead = normalizeLeadTimestamps({ ...(d.data() as Lead), id: String(d.id) });
             const id = String(d.id);
-            const rawDeleted = Boolean(data.deleted);
+            const rawDeleted = Boolean(rawLead.deleted);
             const isSoftDeleted = rawDeleted || deletedIdsRef.current.has(id);
             if (rawDeleted) {
               deletedIdsRef.current.add(id);
             } else if (isSoftDeleted) {
-              needsDeletedSync.push({ id, deletedAt: data.deletedAt || new Date().toISOString() });
+              needsDeletedSync.push({ id, deletedAt: rawLead.deletedAt || new Date().toISOString() });
             }
             return {
-              ...data,
+              ...rawLead,
               id,
               deleted: isSoftDeleted
             } as Lead;

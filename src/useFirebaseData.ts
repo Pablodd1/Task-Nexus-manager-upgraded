@@ -764,15 +764,20 @@ export function useFirebaseData(scopeOptions: FirebaseDataScopeOptions = {}) {
     high: 'Alta'
   };
 
-  const getCurrentActorName = (fallback?: string): string => {
-    if (fallback && fallback.trim()) return fallback.trim();
+  const getCurrentActorName = (override?: string, fallback?: string): string => {
+    if (override && override.trim()) return override.trim();
     try {
       const raw = localStorage.getItem('nexus_current_user');
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (parsed?.name) return parsed.name;
+        if (parsed?.name && String(parsed.name).trim()) return String(parsed.name).trim();
       }
     } catch {}
+    if (advisorId) {
+      const activeUser = users.find(u => u.id === advisorId);
+      if (activeUser?.name && activeUser.name.trim()) return activeUser.name.trim();
+    }
+    if (fallback && fallback.trim()) return fallback.trim();
     return 'Usuario';
   };
 
@@ -786,7 +791,7 @@ export function useFirebaseData(scopeOptions: FirebaseDataScopeOptions = {}) {
     }
 
     const prevLead = allLeads.find(l => String(l.id) === id);
-    const actor = getCurrentActorName(actorOverride || lead.createdByName);
+    const actor = getCurrentActorName(actorOverride, lead.createdByName);
     const nowIso = new Date().toISOString();
 
     // 1. Permanent Memory Merge: Combine existing notes & incoming notes without ever losing any note
@@ -851,8 +856,10 @@ export function useFirebaseData(scopeOptions: FirebaseDataScopeOptions = {}) {
 
       // Owner change
       if ((prevLead.assignedTo || '') !== (lead.assignedTo || '') && lead.assignedTo) {
-        const oldOwner = users.find(u => u.id === prevLead.assignedTo)?.name || prevLead.createdByName || 'Sin asignar';
-        const newOwner = users.find(u => u.id === lead.assignedTo)?.name || lead.createdByName || lead.assignedTo;
+        const oldOwner = prevLead.assignedTo
+          ? (users.find(u => u.id === prevLead.assignedTo)?.name || prevLead.assignedTo)
+          : 'Sin asignar';
+        const newOwner = users.find(u => u.id === lead.assignedTo)?.name || lead.assignedTo;
         if (oldOwner !== newOwner) {
           autoChangeEvents.push({
             id: makeEventId('owner'),
